@@ -1,7 +1,8 @@
-﻿/**
- * The plugin's card on the Plugins → Plugin configuration settings page.
+/**
+ * The plugin's card on its own entry in the Plugins page (bundle configuration
+ * section of the `dsh-task-worktree` bundle).
  *
- * It owns the `task-worktree` settings namespace through ONE three-way choice:
+ * It owns this bundle's settings namespace through ONE three-way choice:
  * pin local mode, pin worktree mode, or let the composer's picker decide and
  * remember it. Two controls (a mode plus a "remember" switch) would describe
  * the same three states with a fourth combination that means nothing, which is
@@ -11,12 +12,12 @@
  * and the list is the host `Menu` — the same pair the Permission row uses for
  * its own "choose one" setting. What this module styles is only the card chrome
  * and the field typography, which the host does not export for plugin-owned
- * cards (`ui-settings-plugins` exports `apply`/`inject` and types only).
+ * cards.
  *
- * Writes go through the client settings scope (revision-fenced, persisted by
- * the host), so the value is live and survives restarts. The card is dispatched
- * by the Plugins section under the settings namespace this plugin's host half
- * registers, so it appears only where that namespace is actually served.
+ * Writes go through the bound client config form (revision-fenced, persisted by
+ * the host), so the value is live and survives restarts. The card is registered
+ * as the bundle's `plugins.bundle.config` entry, so it appears on the bundle's
+ * Plugins page only while the host serves that settings namespace.
  */
 import { useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'

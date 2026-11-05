@@ -78,17 +78,21 @@ default (Settings → Plugins → Task worktree), or pick "Worktree mode" yourse
 dsh plugin --profile web add dsh-task-worktree
 ```
 
-Requires: DeepSeek Harness `0.1.0-rc.7` package line, Git 2.31+, Node 20+.
+Requires: DeepSeek Harness `0.2.2-rc.1`+, Git 2.31+, Node 20+.
 
 ## Settings
 
-The plugin registers the `task-worktree` settings namespace and ships its own
-card in **Settings → Plugins → Plugin configuration**. One setting — the mode a
-new conversation starts in — with three choices (they are exactly the three
-states there are; a mode plus a separate "remember" switch would describe a
-fourth one that means nothing):
+The plugin declares a volatile `Config`; DeepSeek Harness turns it into a
+settings form served under this plugin's profile entry id, `dsh-task-worktree`.
+The card lives on the sidebar **Plugins → dsh-task-worktree** page (bundled
+plugin configuration); the settings service's auto-generated page is suppressed
+so the fields have exactly one surface.
 
-| Choice in the panel | Stored in `task-worktree` | Meaning |
+One setting — the mode a new conversation starts in — with three choices (they
+are exactly the three states there are; a mode plus a separate "remember"
+switch would describe a fourth one that means nothing):
+
+| Choice in the panel | Stored in `dsh-task-worktree` | Meaning |
 | --- | --- | --- |
 | Local mode | `defaultMode: local`, `rememberLastChoice: false` | Every new conversation starts in the main workspace. |
 | Worktree mode | `defaultMode: worktree`, `rememberLastChoice: false` | Every new conversation is isolated: the host injects the worktree-creation instruction with the first genuine message, no selector trip needed. |
@@ -103,13 +107,14 @@ The chosen mode applies to conversations that start empty. Picking **Local mode*
 in the composer selector is an explicit answer for that conversation: the host
 does not auto-arm it, whatever the setting says.
 
-Values live in the ordinary user-settings document, so they can also be set by
+The values live in this plugin's profile patch entry, so they can also be set by
 hand and take effect live:
 
 ```yaml
-task-worktree:
-  defaultMode: worktree
-  rememberLastChoice: false
+- id: dsh-task-worktree
+  config:
+    defaultMode: worktree
+    rememberLastChoice: false
 ```
 
 On a host without the settings service the plugin keeps working with the
@@ -157,8 +162,8 @@ npm pack --dry-run    # inspect the tarball before publishing
 ```
 
 The suites: `test/smoke.mjs` (git lifecycle on a scratch repository),
-`test/host.mjs` (the real `apply()` on a fake cordis context: settings
-namespace, arming policy, injection), `test/prefs.mjs` (the browser preference
+`test/host.mjs` (the real `apply()` on a fake cordis context: settings config
+and page policy, arming policy, injection), `test/prefs.mjs` (the browser preference
 store; needs Node 22.6+ and skips itself on older runtimes).
 
 ## License

@@ -1,21 +1,25 @@
 /**
- * Durable preferences of dsh-task-worktree, read and written through the
- * client settings scope (`ctx.settingsScope`, provided by
+ * Durable preferences of dsh-task-worktree, read and written through the rc.1
+ * client config form (`ctx.configForms.get(SETTINGS_NS)`, provided by
  * `@deepseek-ai/dsh-client-ui-settings`).
  *
- * The host half registers the `task-worktree` settings namespace; this store is
- * the browser mirror of it. It keeps a plain observable snapshot so slot
- * components can read it through `useSyncExternalStore`, and it routes every
- * user choice through the scope's revision-fenced writes.
+ * The host half exports a volatile `Config`; its profile entry id
+ * (`dsh-task-worktree`) is the settings namespace this store binds to. The
+ * store keeps a plain observable snapshot so slot components can read it
+ * through `useSyncExternalStore`, and it routes every user choice through the
+ * form's revision-fenced writes.
  *
- * The settings transport is reached structurally rather than by importing its
- * types: this external package must stay free of monorepo-internal type
- * dependencies, and a host without the service simply never binds (the store
- * then reports `available: false` and the controls render disabled).
+ * The form is reached structurally rather than by importing its types: this
+ * external package must stay free of monorepo-internal type dependencies, and
+ * a host without the service simply never binds (the store then reports
+ * `available: false` and the controls render disabled).
  */
 
-/** Settings namespace owned by the host half; keep in sync with `lib/index.js`. */
-export const SETTINGS_NS = 'task-worktree'
+/**
+ * Settings namespace of the host half: the bundle patch profile entry id.
+ * Keep in sync with `lib/index.js`.
+ */
+export const SETTINGS_NS = 'dsh-task-worktree'
 
 /** Mode a conversation can start in. */
 export type DefaultMode = 'local' | 'worktree'
@@ -59,30 +63,25 @@ export interface SettingsFieldOp {
   value?: unknown
 }
 
-/** The subset of the client settings scope this plugin touches. */
-interface SettingsScopeLike<T> {
+/** The subset of the rc.1 client config form (`ctx.configForms.get`) this plugin touches. */
+export interface WorktreeConfigForm {
   getSnapshot(): {
     status: 'loading' | 'ready' | 'unavailable'
-    value: T | undefined
+    value: unknown
     writable: boolean
   }
   subscribe(listener: () => void): () => void
-  set(field: string, value: unknown): Promise<void>
-  /** Atomic multi-field write; every host in the supported line exposes it. */
-  mutate?(ops: readonly SettingsFieldOp[], expectedRevision?: number): Promise<void>
-}
-
-/** The subset of `ctx.settingsScope` this plugin touches. */
-export interface SettingsScopeBinder {
-  bind<T>(spec: { namespace: string; decode?: (section: unknown) => T | undefined }): SettingsScopeLike<T>
+  set(field: string, value: unknown): Promise<boolean>
+  /** Atomic multi-field write; resolves to the host's acceptance. */
+  mutate(ops: readonly SettingsFieldOp[], expectedRevision?: number): Promise<boolean>
 }
 
 /** Observable preference store consumed by the panel and the settings card. */
 export interface WorktreePrefsStore {
   subscribe(listener: () => void): () => void
   getSnapshot(): WorktreePrefsSnapshot
-  /** Bind the durable scope; returns the unsubscribe function (an effect body). */
-  bind(binder: SettingsScopeBinder): () => void
+  /** Bind the durable config form; returns the unsubscribe function (an effect body). */
+  bind(form: WorktreeConfigForm): () => void
   /** Write the mode a conversation just started with (composer "remember" path). */
   setDefaultMode(mode: DefaultMode): Promise<boolean>
   /** Write the panel's three-way choice, atomically. */
@@ -116,7 +115,7 @@ function decode(section: unknown): WorktreePreferences | undefined {
 
 export function createPrefsStore(): WorktreePrefsStore {
   let snapshot: WorktreePrefsSnapshot = PREFS_FALLBACK
-  let scope: SettingsScopeLike<WorktreePreferences> | undefined
+  let form: WorktreeConfigForm | undefined
   const listeners = new Set<() => void>()
 
   const publish = (next: WorktreePrefsSnapshot): void => {
@@ -130,50 +129,38 @@ export function createPrefsStore(): WorktreePrefsStore {
     for (const listener of listeners) listener()
   }
 
-  /** Fold the scope's latest accepted section into the local snapshot. */
+  /** Fold the form's latest accepted section into the local snapshot. */
   const adopt = (): void => {
-    if (scope === undefined) return
-    const current = scope.getSnapshot()
-    const value = current.value
+    if (form === undefined) return
+    const current = form.getSnapshot()
+    const value = decode(current.value) ?? PREFS_FALLBACK
     publish({
-      defaultMode: value?.defaultMode === 'worktree' ? 'worktree' : 'local',
-      rememberLastChoice: value?.rememberLastChoice !== false,
+      defaultMode: value.defaultMode,
+      rememberLastChoice: value.rememberLastChoice,
       status: current.status,
       available: current.status === 'ready' && current.writable,
     })
   }
 
   /**
-   * Apply ordered writes and confirm acceptance by re-reading the scope.
+   * Apply ordered writes and report the host's acceptance.
    *
-   * The transport RESOLVES even when the host refuses a write, so the resolved
-   * promise proves nothing; the documented way to detect refusal is to read the
-   * section back (a rejected write triggers the scope's recovery read first).
-   * A host without `mutate` falls back to per-field `set`, which is the same
-   * sequence without the atomicity fence.
+   * `mutate` resolves to a boolean: true when the host accepted the edits and
+   * false when it refused them or discarded a racing write (a transport
+   * failure rejects instead, which is caught here).
    */
   const apply = async (ops: readonly SettingsFieldOp[]): Promise<boolean> => {
-    if (scope === undefined) return false
+    if (form === undefined) return false
     try {
-      if (typeof scope.mutate === 'function') {
-        await scope.mutate(ops)
-      } else {
-        for (const op of ops) {
-          if (op.op === 'set') await scope.set(op.path[0], op.value)
-        }
-      }
+      const accepted = await form.mutate(ops)
+      // Fold what the host accepted into our own snapshot now, rather than
+      // waiting for the form's change notification.
+      adopt()
+      return accepted
     } catch (error) {
       console.warn(`[dsh-task-worktree] settings write failed: ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
-    const current = scope.getSnapshot()
-    const section = current.value as Record<string, unknown> | undefined
-    if (current.status !== 'ready' || section === undefined) return false
-    const accepted = ops.every((op) => op.op !== 'set' || section[op.path[0]] === op.value)
-    // Fold what the host accepted into our own snapshot now, rather than
-    // waiting for the scope's change notification.
-    adopt()
-    return accepted
   }
 
   return {
@@ -184,10 +171,10 @@ export function createPrefsStore(): WorktreePrefsStore {
     getSnapshot() {
       return snapshot
     },
-    bind(binder) {
-      scope = binder.bind<WorktreePreferences>({ namespace: SETTINGS_NS, decode })
+    bind(next) {
+      form = next
       adopt()
-      return scope.subscribe(adopt)
+      return next.subscribe(adopt)
     },
     setDefaultMode(mode) {
       return apply([{ op: 'set', path: ['defaultMode'], value: mode }])

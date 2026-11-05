@@ -53,6 +53,18 @@ const en = {
 };
 
 //#endregion
+//#region src/client/sessionList.ts
+/**
+* Read one session row from the list.
+* @param state - session-list state from the selector hook.
+* @param sessionId - id of the hosting session.
+* @returns the row, or undefined while the session list does not know it.
+*/
+function sessionRowOf(state, sessionId) {
+	return sessionId === void 0 ? void 0 : state.byId[sessionId];
+}
+
+//#endregion
 //#region src/client/worktreeLedger.ts
 /**
 * Client-side worktree recognition helpers.
@@ -129,13 +141,16 @@ var WorktreePanel_module_css_default = {
 * session title when this conversation is in worktree mode — declared via
 * start-in-worktree-mode (store) or running inside a checkout (cwd). Marks
 * the conversation in the Qoder style without consuming a workspace entry.
+*
+* The hosting session arrives through the standard slot props: `sessionId`
+* identifies the conversation whose header hosts the badge, and `useSessions`
+* selects that row's cwd from the session list.
 */
-/** Render the branch badge; nothing when the staged conversation has no worktree. */
+/** Render the branch badge; nothing when the hosted conversation has no worktree. */
 function WorktreeBadge(props) {
-	const { currentCwd, store, t } = props;
+	const { sessionId, store, t } = props;
 	(0, react.useSyncExternalStore)(store.subscribe, store.getVersion);
-	const sessionId = props.sessionIdOf();
-	const cwdName = worktreeNameOfCwd(currentCwd());
+	const cwdName = worktreeNameOfCwd(props.useSessions((state) => sessionRowOf(state, sessionId)?.cwd));
 	const declared = store.stateOf(sessionId);
 	const fallback = declared.worktree ? t("badgeFallback") : void 0;
 	const name$1 = declared.name ?? cwdName ?? fallback;
@@ -171,19 +186,19 @@ function WorktreeBadge(props) {
 * list/status/...) stay available from the composer directly.
 *
 * On a blank conversation the selector reflects the configured default mode
-* (`task-worktree` settings namespace): with the default set to worktree the
-* strip is pre-armed and the host injects the creation instruction with the
-* first message. Picking a mode is always an explicit answer for THIS
+* (this bundle's volatile settings config): with the default set to worktree
+* the strip is pre-armed and the host injects the creation instruction with
+* the first message. Picking a mode is always an explicit answer for THIS
 * conversation, and — when "remember the last choice" is on — it also updates
 * the default.
+*
+* The hosting session arrives through the standard slot props: `sessionId`
+* identifies the conversation and `useSessions` selects its row (cwd and the
+* host-computed blank bit) from the session list.
 */
 const WORKTREE_PATH = /[\\/]\.dsh-worktrees[\\/]worktree[\\/]/u;
-function currentMode(injected) {
-	const cwd = injected.currentCwd();
-	return typeof cwd === "string" && WORKTREE_PATH.test(cwd) ? "worktree" : "local";
-}
 function WorktreePanel(props) {
-	const { t, store, sessionIdOf } = props;
+	const { t, store, sessionId } = props;
 	const rootRef = (0, react.useRef)(null);
 	const [open, setOpen] = (0, react.useState)(false);
 	const [name$1, setName] = (0, react.useState)("");
@@ -194,12 +209,13 @@ function WorktreePanel(props) {
 	const lastAppliedRef = (0, react.useRef)("");
 	(0, react.useSyncExternalStore)(store.subscribe, store.getVersion);
 	const prefs = (0, react.useSyncExternalStore)(props.prefs.subscribe, props.prefs.getSnapshot);
-	const sessionId = sessionIdOf();
 	const declared = store.stateOf(sessionId);
-	const hero = props.currentBlank();
+	const hero = props.useSessions((state) => sessionRowOf(state, sessionId)?.blank === true);
+	/** The hosting session's workspace directory (immutable per session). */
+	const cwd = props.useSessions((state) => sessionRowOf(state, sessionId)?.cwd);
 	const defaultWorktree = hero && !declared.explicit && prefs.defaultMode === "worktree";
 	const preArmed = defaultWorktree && !declared.worktree;
-	const mode = declared.worktree || defaultWorktree || currentMode(props) === "worktree" ? "worktree" : "local";
+	const mode = declared.worktree || defaultWorktree || typeof cwd === "string" && WORKTREE_PATH.test(cwd) ? "worktree" : "local";
 	(0, react.useEffect)(() => {
 		setName(declared.name ?? "");
 	}, [declared.name]);
@@ -280,8 +296,12 @@ function WorktreePanel(props) {
 			closeMenu();
 			return;
 		}
+		if (sessionId === void 0) {
+			showFailure();
+			return;
+		}
 		setBusy("local");
-		props.openLocalWorkspace().then(() => {
+		props.openLocalWorkspace(sessionId).then(() => {
 			closeMenu();
 		}).catch(() => {
 			showFailure();
@@ -320,7 +340,12 @@ function WorktreePanel(props) {
 			nameTimer.current = void 0;
 			if (busy !== null) return;
 			lastAppliedRef.current = trimmed;
-			props.armWorktreeMode(trimmed === "" ? void 0 : trimmed).catch(() => {
+			if (sessionId === void 0) {
+				lastAppliedRef.current = "";
+				showFailure();
+				return;
+			}
+			props.armWorktreeMode(sessionId, trimmed === "" ? void 0 : trimmed).catch(() => {
 				lastAppliedRef.current = "";
 				showFailure();
 			});
@@ -328,8 +353,12 @@ function WorktreePanel(props) {
 	};
 	const disarmMode = () => {
 		if (busy !== null) return;
+		if (sessionId === void 0) {
+			showFailure();
+			return;
+		}
 		setBusy("disarmMode");
-		props.disarmWorktreeMode().catch(() => {
+		props.disarmWorktreeMode(sessionId).catch(() => {
 			showFailure();
 		}).finally(() => {
 			setBusy(null);
@@ -409,7 +438,7 @@ function WorktreePanel(props) {
 					disabled: busy !== null,
 					onClick: () => {
 						remember("worktree");
-						if (!declared.worktree) props.armWorktreeMode(void 0).catch(() => showFailure());
+						if (!declared.worktree && sessionId !== void 0) props.armWorktreeMode(sessionId, void 0).catch(() => showFailure());
 						closeMenu();
 					},
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(__deepseek_ai_dsh_client_ui_primitives.IconBranchOutlineRegular, {
@@ -486,22 +515,26 @@ function createWorktreeStore() {
 //#endregion
 //#region src/client/worktreePrefs.ts
 /**
-* Durable preferences of dsh-task-worktree, read and written through the
-* client settings scope (`ctx.settingsScope`, provided by
+* Durable preferences of dsh-task-worktree, read and written through the rc.1
+* client config form (`ctx.configForms.get(SETTINGS_NS)`, provided by
 * `@deepseek-ai/dsh-client-ui-settings`).
 *
-* The host half registers the `task-worktree` settings namespace; this store is
-* the browser mirror of it. It keeps a plain observable snapshot so slot
-* components can read it through `useSyncExternalStore`, and it routes every
-* user choice through the scope's revision-fenced writes.
+* The host half exports a volatile `Config`; its profile entry id
+* (`dsh-task-worktree`) is the settings namespace this store binds to. The
+* store keeps a plain observable snapshot so slot components can read it
+* through `useSyncExternalStore`, and it routes every user choice through the
+* form's revision-fenced writes.
 *
-* The settings transport is reached structurally rather than by importing its
-* types: this external package must stay free of monorepo-internal type
-* dependencies, and a host without the service simply never binds (the store
-* then reports `available: false` and the controls render disabled).
+* The form is reached structurally rather than by importing its types: this
+* external package must stay free of monorepo-internal type dependencies, and
+* a host without the service simply never binds (the store then reports
+* `available: false` and the controls render disabled).
 */
-/** Settings namespace owned by the host half; keep in sync with `lib/index.js`. */
-const SETTINGS_NS = "task-worktree";
+/**
+* Settings namespace of the host half: the bundle patch profile entry id.
+* Keep in sync with `lib/index.js`.
+*/
+const SETTINGS_NS = "dsh-task-worktree";
 /** Read the three-way panel choice out of a resolved section. */
 function choiceOf(prefs) {
 	return prefs.rememberLastChoice ? "last" : prefs.defaultMode;
@@ -531,49 +564,42 @@ function decode(section) {
 }
 function createPrefsStore() {
 	let snapshot = PREFS_FALLBACK;
-	let scope;
+	let form;
 	const listeners = /* @__PURE__ */ new Set();
 	const publish = (next) => {
 		if (snapshot.defaultMode === next.defaultMode && snapshot.rememberLastChoice === next.rememberLastChoice && snapshot.status === next.status && snapshot.available === next.available) return;
 		snapshot = next;
 		for (const listener of listeners) listener();
 	};
-	/** Fold the scope's latest accepted section into the local snapshot. */
+	/** Fold the form's latest accepted section into the local snapshot. */
 	const adopt = () => {
-		if (scope === void 0) return;
-		const current = scope.getSnapshot();
-		const value = current.value;
+		if (form === void 0) return;
+		const current = form.getSnapshot();
+		const value = decode(current.value) ?? PREFS_FALLBACK;
 		publish({
-			defaultMode: value?.defaultMode === "worktree" ? "worktree" : "local",
-			rememberLastChoice: value?.rememberLastChoice !== false,
+			defaultMode: value.defaultMode,
+			rememberLastChoice: value.rememberLastChoice,
 			status: current.status,
 			available: current.status === "ready" && current.writable
 		});
 	};
 	/**
-	* Apply ordered writes and confirm acceptance by re-reading the scope.
+	* Apply ordered writes and report the host's acceptance.
 	*
-	* The transport RESOLVES even when the host refuses a write, so the resolved
-	* promise proves nothing; the documented way to detect refusal is to read the
-	* section back (a rejected write triggers the scope's recovery read first).
-	* A host without `mutate` falls back to per-field `set`, which is the same
-	* sequence without the atomicity fence.
+	* `mutate` resolves to a boolean: true when the host accepted the edits and
+	* false when it refused them or discarded a racing write (a transport
+	* failure rejects instead, which is caught here).
 	*/
 	const apply$1 = async (ops) => {
-		if (scope === void 0) return false;
+		if (form === void 0) return false;
 		try {
-			if (typeof scope.mutate === "function") await scope.mutate(ops);
-			else for (const op of ops) if (op.op === "set") await scope.set(op.path[0], op.value);
+			const accepted = await form.mutate(ops);
+			adopt();
+			return accepted;
 		} catch (error) {
 			console.warn(`[dsh-task-worktree] settings write failed: ${error instanceof Error ? error.message : String(error)}`);
 			return false;
 		}
-		const current = scope.getSnapshot();
-		const section = current.value;
-		if (current.status !== "ready" || section === void 0) return false;
-		const accepted = ops.every((op) => op.op !== "set" || section[op.path[0]] === op.value);
-		adopt();
-		return accepted;
 	};
 	return {
 		subscribe(listener) {
@@ -583,13 +609,10 @@ function createPrefsStore() {
 		getSnapshot() {
 			return snapshot;
 		},
-		bind(binder) {
-			scope = binder.bind({
-				namespace: SETTINGS_NS,
-				decode
-			});
+		bind(next) {
+			form = next;
 			adopt();
-			return scope.subscribe(adopt);
+			return next.subscribe(adopt);
 		},
 		setDefaultMode(mode) {
 			return apply$1([{
@@ -650,9 +673,10 @@ var WorktreeSettings_module_css_default = {
 //#endregion
 //#region src/client/WorktreeSettingsCard.tsx
 /**
-* The plugin's card on the Plugins → Plugin configuration settings page.
+* The plugin's card on its own entry in the Plugins page (bundle configuration
+* section of the `dsh-task-worktree` bundle).
 *
-* It owns the `task-worktree` settings namespace through ONE three-way choice:
+* It owns this bundle's settings namespace through ONE three-way choice:
 * pin local mode, pin worktree mode, or let the composer's picker decide and
 * remember it. Two controls (a mode plus a "remember" switch) would describe
 * the same three states with a fourth combination that means nothing, which is
@@ -662,12 +686,12 @@ var WorktreeSettings_module_css_default = {
 * and the list is the host `Menu` — the same pair the Permission row uses for
 * its own "choose one" setting. What this module styles is only the card chrome
 * and the field typography, which the host does not export for plugin-owned
-* cards (`ui-settings-plugins` exports `apply`/`inject` and types only).
+* cards.
 *
-* Writes go through the client settings scope (revision-fenced, persisted by
-* the host), so the value is live and survives restarts. The card is dispatched
-* by the Plugins section under the settings namespace this plugin's host half
-* registers, so it appears only where that namespace is actually served.
+* Writes go through the bound client config form (revision-fenced, persisted by
+* the host), so the value is live and survives restarts. The card is registered
+* as the bundle's `plugins.bundle.config` entry, so it appears on the bundle's
+* Plugins page only while the host serves that settings namespace.
 */
 function WorktreeSettingsCard({ prefs, t }) {
 	const snapshot = (0, react.useSyncExternalStore)(prefs.subscribe, prefs.getSnapshot);
@@ -793,18 +817,19 @@ function WorktreeSettingsCard({ prefs, t }) {
 * Workspace discipline: creating a worktree NEVER registers a workspace and
 * NEVER switches the conversation — work continues in-place.
 *
-* Data channels: the strip's blank-hero detection reads the host session
-* list (`blank` flag and cwd — window-independent); the badge reads the
-* worktree declaration store (set by start-in-worktree-mode) plus the session
-* cwd. Note: framework session standard props (useSession / useInput) are NOT
-* injected into slot components in the current shell, so nothing depends on
-* them.
+* Data channels: rc.1 passes every entry in a session-scope slot the standard
+* props `sessionId` and `useSessions`, so the strip's blank-hero detection and
+* the badge's cwd recognition read the hosting session's row through that
+* hook. The settings card is a bundle-config entry on the Plugins page, bound
+* through `ctx.configForms` to this bundle's profile entry id.
 *
 * Built by tsdown into the __ModuleLoader__ factory bundle at
 * client/client.js; the only externals are the loader module table's react
 * entries.
 */
 const NS = "dsh-task-worktree";
+/** Bundle package name: keys the bundle-config entry on the Plugins page. */
+const BUNDLE_NAME = "dsh-task-worktree";
 const name = "dsh-task-worktree";
 const inject = [
 	"slots",
@@ -822,38 +847,21 @@ function apply(ctx) {
 	const store = createWorktreeStore();
 	/** Durable preferences: default mode for new conversations + last-choice memory. */
 	const prefs = createPrefsStore();
-	ctx.inject(["settingsScope"], (scoped) => {
-		scoped.effect(() => prefs.bind(scoped.settingsScope), `${NS}: settings scope`);
-		scoped.slots.inject("settings.plugin.item", () => scoped.slots.register({
-			name: "settings.plugin.item",
-			key: SETTINGS_NS,
+	ctx.inject(["configForms"], (scoped) => {
+		const form = scoped.configForms.get(SETTINGS_NS);
+		scoped.effect(() => prefs.bind(form), `${NS}: settings form`);
+		scoped.effect(() => scoped.configForms.whileServed([SETTINGS_NS], () => scoped.slots.inject("plugins.bundle.config", () => scoped.slots.register({
+			name: "plugins.bundle.config",
+			key: BUNDLE_NAME,
 			locale: NS
 		}, () => (0, react.createElement)(WorktreeSettingsCard, {
 			prefs,
 			t
-		})));
+		})))), `${NS}: settings card`);
 	});
-	/** Resolve the current session face through the current selection id. */
-	const currentSession = () => {
-		const current = ctx.sessions.list.getSnapshot().current;
-		if (current === void 0) return void 0;
-		return ctx.sessions.binding(current)?.session;
-	};
-	/** Resolve the current selection id (the staged conversation). */
-	const currentSessionId = () => ctx.sessions.list.getSnapshot().current;
-	/** Resolve the current cwd from the list summary (the outward session face intentionally omits it). */
-	const currentCwd = () => {
-		const snapshot = ctx.sessions.list.getSnapshot();
-		return snapshot.current !== void 0 ? snapshot.byId[snapshot.current]?.cwd : void 0;
-	};
-	/** Whether the staged session is still blank (host-computed empty-log bit). */
-	const currentBlank = () => {
-		const snapshot = ctx.sessions.list.getSnapshot();
-		return snapshot.current !== void 0 && snapshot.byId[snapshot.current]?.blank === true;
-	};
-	/** Open the local workspace that owns the current worktree checkout. */
-	const openLocalWorkspace = async () => {
-		const cwd = currentCwd();
+	/** Open the local workspace that owns the hosting worktree checkout. */
+	const openLocalWorkspace = async (sessionId) => {
+		const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd;
 		if (typeof cwd !== "string" || cwd === "") throw new Error("无法确定当前工作区路径");
 		const marker = /[\\/]\.dsh-worktrees[\\/]worktree[\\/]/u.exec(cwd);
 		const localPath = marker !== null ? cwd.slice(0, marker.index) : cwd;
@@ -861,16 +869,15 @@ function apply(ctx) {
 		await ctx.sessions.create({ workspaceId: workspace.workspaceId });
 	};
 	/**
-	* Arm this conversation for worktree mode: the host injects the creation
+	* Arm one conversation for worktree mode: the host injects the creation
 	* instruction with the NEXT genuine user message (no separate prompt, no
 	* workspace registration). Name from the caller when given, otherwise the
 	* model proposes one. On success the session is declared worktree-mode in
 	* the store (the badge switches on immediately).
 	*/
-	const armWorktreeMode = async (rawName) => {
-		const sessionId = currentSessionId();
-		const session = currentSession();
-		if (session === void 0 || sessionId === void 0) throw new Error("当前没有可注入的对话");
+	const armWorktreeMode = async (sessionId, rawName) => {
+		const session = ctx.sessions.binding(sessionId)?.session;
+		if (session === void 0) throw new Error("当前没有可注入的对话");
 		const trimmed = rawName?.trim() ?? "";
 		const name$1 = trimmed === "" ? void 0 : trimmed.startsWith("worktree/") ? trimmed : `worktree/${trimmed}`;
 		const line = name$1 !== void 0 ? `/worktree mode-on ${name$1}` : "/worktree mode-on";
@@ -878,11 +885,10 @@ function apply(ctx) {
 		if (!result.ok || result.value.matched !== true) throw new Error("指令未执行成功");
 		store.declare(sessionId, name$1);
 	};
-	/** Disarm worktree mode for the current conversation. */
-	const disarmWorktreeMode = async () => {
-		const sessionId = currentSessionId();
-		const session = currentSession();
-		if (session === void 0 || sessionId === void 0) throw new Error("当前没有可注入的对话");
+	/** Disarm worktree mode for one conversation. */
+	const disarmWorktreeMode = async (sessionId) => {
+		const session = ctx.sessions.binding(sessionId)?.session;
+		if (session === void 0) throw new Error("当前没有可注入的对话");
 		const result = await session.command("/worktree mode-off");
 		if (!result.ok || result.value.matched !== true) throw new Error("指令未执行成功");
 		store.clear(sessionId);
@@ -892,16 +898,14 @@ function apply(ctx) {
 		id: "worktree",
 		order: 10,
 		locale: NS
-	}, () => (0, react.createElement)(WorktreePanel, {
-		currentSession,
-		currentCwd,
-		currentBlank,
+	}, (props) => (0, react.createElement)(WorktreePanel, {
+		sessionId: props.sessionId,
+		useSessions: props.useSessions,
 		openLocalWorkspace,
 		armWorktreeMode,
 		disarmWorktreeMode,
 		store,
 		prefs,
-		sessionIdOf: currentSessionId,
 		t
 	})));
 	ctx.slots.inject("conversation.session.header.actions", () => ctx.slots.register({
@@ -909,10 +913,10 @@ function apply(ctx) {
 		id: "worktree-badge",
 		order: -30,
 		locale: NS
-	}, () => (0, react.createElement)(WorktreeBadge, {
+	}, (props) => (0, react.createElement)(WorktreeBadge, {
+		sessionId: props.sessionId,
+		useSessions: props.useSessions,
 		store,
-		sessionIdOf: currentSessionId,
-		currentCwd,
 		t
 	})));
 }

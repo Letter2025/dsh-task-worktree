@@ -7,15 +7,19 @@
  * list/status/...) stay available from the composer directly.
  *
  * On a blank conversation the selector reflects the configured default mode
- * (`task-worktree` settings namespace): with the default set to worktree the
- * strip is pre-armed and the host injects the creation instruction with the
- * first message. Picking a mode is always an explicit answer for THIS
+ * (this bundle's volatile settings config): with the default set to worktree
+ * the strip is pre-armed and the host injects the creation instruction with
+ * the first message. Picking a mode is always an explicit answer for THIS
  * conversation, and — when "remember the last choice" is on — it also updates
  * the default.
+ *
+ * The hosting session arrives through the standard slot props: `sessionId`
+ * identifies the conversation and `useSessions` selects its row (cwd and the
+ * host-computed blank bit) from the session list.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   // dsh-client-ui-primitives 0.1.7 renamed the icon sizes: Regular (1px
   // stroke) replaces the numbered 14/16 artwork words.
@@ -24,6 +28,8 @@ import {
   IconFolderOpenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorktreeKey } from './locales.ts'
+import { sessionRowOf } from './sessionList.ts'
+import type { UseSessionsLike } from './sessionList.ts'
 import type { WorktreePrefsStore } from './worktreePrefs.ts'
 import type { WorktreeStore } from './worktreeStore.ts'
 import css from './WorktreePanel.module.css'
@@ -46,38 +52,29 @@ declare global {
 
 /** Injected callbacks (from the plugin apply closure — components never see ctx). */
 export interface WorktreePanelInjected {
-  /** Resolve the current session face (or undefined when absent). */
-  currentSession(): SessionFace | undefined
-  /** Resolve the current session's workspace cwd from the session-list summary. */
-  currentCwd(): string | undefined
-  /** Whether the staged session is a blank (empty-log) conversation. */
-  currentBlank(): boolean
   /** Open a fresh session in the local workspace that owns the current worktree (legacy checkout sessions). */
-  openLocalWorkspace(): Promise<void>
+  openLocalWorkspace(sessionId: SessionId): Promise<void>
   /** Arm worktree mode: the host injects the creation instruction with the next user message (optional name). */
-  armWorktreeMode(name: string | undefined): Promise<void>
+  armWorktreeMode(sessionId: SessionId, name: string | undefined): Promise<void>
   /** Disarm worktree mode. */
-  disarmWorktreeMode(): Promise<void>
+  disarmWorktreeMode(sessionId: SessionId): Promise<void>
 }
 
 export interface WorktreePanelProps extends WorktreePanelInjected {
+  /** The conversation hosting this dock entry. */
+  sessionId: SessionId | undefined
+  /** Selector hook over the session list (standard slot prop). */
+  useSessions: UseSessionsLike
   /** Locale-bound strings for the action labels. */
   t: (key: keyof WorktreeKey) => string
   /** The declared-worktree store. */
   store: WorktreeStore
   /** The durable preferences store (default mode + last-choice memory). */
   prefs: WorktreePrefsStore
-  /** Resolve the staged session id. */
-  sessionIdOf(): string | undefined
-}
-
-function currentMode(injected: WorktreePanelInjected): 'local' | 'worktree' {
-  const cwd = injected.currentCwd()
-  return typeof cwd === 'string' && WORKTREE_PATH.test(cwd) ? 'worktree' : 'local'
 }
 
 export function WorktreePanel(props: WorktreePanelProps): ReactNode {
-  const { t, store, sessionIdOf } = props
+  const { t, store, sessionId } = props
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
@@ -88,17 +85,18 @@ export function WorktreePanel(props: WorktreePanelProps): ReactNode {
   const lastAppliedRef = useRef<string>('')
   useSyncExternalStore(store.subscribe, store.getVersion)
   const prefs = useSyncExternalStore(props.prefs.subscribe, props.prefs.getSnapshot)
-  const sessionId = sessionIdOf()
   const declared = store.stateOf(sessionId)
   // Blank-hero bit still tracked for layout/debugging; the strip itself is
   // driven purely by the mode dropdown selection.
-  const hero = props.currentBlank()
+  const hero = props.useSessions(state => sessionRowOf(state, sessionId)?.blank === true)
+  /** The hosting session's workspace directory (immutable per session). */
+  const cwd = props.useSessions(state => sessionRowOf(state, sessionId)?.cwd)
   // The configured default governs a blank conversation the user has not
   // answered for yet; the host arms it when the first message arrives.
   const defaultWorktree = hero && !declared.explicit && prefs.defaultMode === 'worktree'
   const preArmed = defaultWorktree && !declared.worktree
   // A conversation declared (or running inside) a worktree shows worktree mode.
-  const mode = declared.worktree || defaultWorktree || currentMode(props) === 'worktree' ? 'worktree' : 'local'
+  const mode = declared.worktree || defaultWorktree || (typeof cwd === 'string' && WORKTREE_PATH.test(cwd)) ? 'worktree' : 'local'
 
   // Keep the name input in sync with the committed worktree name.
   useEffect(() => {
@@ -188,8 +186,12 @@ export function WorktreePanel(props: WorktreePanelProps): ReactNode {
       closeMenu()
       return
     }
+    if (sessionId === undefined) {
+      showFailure()
+      return
+    }
     setBusy('local')
-    void props.openLocalWorkspace().then(() => {
+    void props.openLocalWorkspace(sessionId).then(() => {
       closeMenu()
     }).catch(() => {
       showFailure()
@@ -233,7 +235,12 @@ export function WorktreePanel(props: WorktreePanelProps): ReactNode {
       nameTimer.current = undefined
       if (busy !== null) return
       lastAppliedRef.current = trimmed
-      void props.armWorktreeMode(trimmed === '' ? undefined : trimmed).catch(() => {
+      if (sessionId === undefined) {
+        lastAppliedRef.current = ''
+        showFailure()
+        return
+      }
+      void props.armWorktreeMode(sessionId, trimmed === '' ? undefined : trimmed).catch(() => {
         lastAppliedRef.current = ''
         showFailure()
       })
@@ -242,8 +249,12 @@ export function WorktreePanel(props: WorktreePanelProps): ReactNode {
 
   const disarmMode = (): void => {
     if (busy !== null) return
+    if (sessionId === undefined) {
+      showFailure()
+      return
+    }
     setBusy('disarmMode')
-    void props.disarmWorktreeMode().catch(() => {
+    void props.disarmWorktreeMode(sessionId).catch(() => {
       showFailure()
     }).finally(() => {
       setBusy(null)
@@ -319,8 +330,8 @@ export function WorktreePanel(props: WorktreePanelProps): ReactNode {
               // lets you set a name with Enter. It is also an explicit
               // answer, so it can be remembered as the new default.
               remember('worktree')
-              if (!declared.worktree) {
-                void props.armWorktreeMode(undefined).catch(() => showFailure())
+              if (!declared.worktree && sessionId !== undefined) {
+                void props.armWorktreeMode(sessionId, undefined).catch(() => showFailure())
               }
               closeMenu()
             }}

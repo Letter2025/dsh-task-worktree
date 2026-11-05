@@ -3,20 +3,27 @@
  * session title when this conversation is in worktree mode — declared via
  * start-in-worktree-mode (store) or running inside a checkout (cwd). Marks
  * the conversation in the Qoder style without consuming a workspace entry.
+ *
+ * The hosting session arrives through the standard slot props: `sessionId`
+ * identifies the conversation whose header hosts the badge, and `useSessions`
+ * selects that row's cwd from the session list.
  */
 import { useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
+import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { IconBranchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { sessionRowOf } from './sessionList.ts'
+import type { UseSessionsLike } from './sessionList.ts'
 import { worktreeNameOfCwd } from './worktreeLedger.ts'
 import type { WorktreeStore } from './worktreeStore.ts'
 import css from './WorktreePanel.module.css'
 
-/** Props: registrant inject only (components never see ctx). */
+/** Props: registrant inject plus the standard session slot props. */
 export interface WorktreeBadgeProps {
-  /** Resolve the staged session id (the conversation whose header we sit in). */
-  sessionIdOf(): string | undefined
-  /** Current session cwd (immutable per session; one-shot read is enough). */
-  currentCwd(): string | undefined
+  /** The conversation whose header hosts this badge. */
+  sessionId: SessionId | undefined
+  /** Selector hook over the session list (standard slot prop). */
+  useSessions: UseSessionsLike
   /** The declared-worktree store. */
   store: WorktreeStore
   /** Locale string binder. */
@@ -36,12 +43,12 @@ declare global {
   }
 }
 
-/** Render the branch badge; nothing when the staged conversation has no worktree. */
+/** Render the branch badge; nothing when the hosted conversation has no worktree. */
 export function WorktreeBadge(props: WorktreeBadgeProps): ReactNode {
-  const { currentCwd, store, t } = props
+  const { sessionId, store, t } = props
   useSyncExternalStore(store.subscribe, store.getVersion)
-  const sessionId = props.sessionIdOf()
-  const cwdName = worktreeNameOfCwd(currentCwd())
+  const cwd = props.useSessions(state => sessionRowOf(state, sessionId)?.cwd)
+  const cwdName = worktreeNameOfCwd(cwd)
   const declared = store.stateOf(sessionId)
   // Badge switches on once worktree mode is selected/armed (or the session
   // runs inside a checkout); a declared mode with no name shows the fallback.

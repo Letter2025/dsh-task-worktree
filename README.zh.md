@@ -57,13 +57,17 @@
 dsh plugin --profile web add dsh-task-worktree
 ```
 
-要求：DeepSeek Harness `0.1.0-rc.7` 包线、Git 2.31+、Node 20+。
+要求：DeepSeek Harness `0.2.2-rc.1`+、Git 2.31+、Node 20+。
 
 ## 设置
 
-插件注册 `task-worktree` 设置命名空间，并在**设置 → 插件 → Plugin configuration** 里提供自己的卡片。只有一项设置——新对话的默认模式——三个选项（本来就只有这三种状态；拆成「模式 + 记住上次选择」开关会多出一个毫无意义的组合）：
+插件声明易变（volatile）`Config`，DeepSeek Harness 以本插件的 profile 条目 id
+`dsh-task-worktree` 为命名空间提供设置表单。卡片位于侧边栏**插件 → dsh-task-worktree**
+页面（插件包配置区）；设置服务自动生成的页面已关闭，同一组字段只保留一个入口。
 
-| 面板选项 | 存储在 `task-worktree` | 含义 |
+只有一项设置——新对话的默认模式——三个选项（本来就只有这三种状态；拆成「模式 + 记住上次选择」开关会多出一个毫无意义的组合）：
+
+| 面板选项 | 存储在 `dsh-task-worktree` | 含义 |
 | --- | --- | --- |
 | 本地模式 | `defaultMode: local`、`rememberLastChoice: false` | 每个新对话都直接在主工作区开始。 |
 | Worktree模式 | `defaultMode: worktree`、`rememberLastChoice: false` | 每个新对话都隔离：宿主在第一条真人消息到达时自动注入创建指引，不必再动手选。 |
@@ -73,12 +77,13 @@ dsh plugin --profile web add dsh-task-worktree
 
 所选模式只作用于「从空白开始」的对话。在输入框上方选**本地模式**即是对该对话的明确表态：无论设置是什么，宿主都不会为它自动武装。
 
-设置存在普通的用户设置文档里，也可以直接手改并即时生效：
+设置值就在本插件的 profile patch 条目里，也可以直接手改并即时生效：
 
 ```yaml
-task-worktree:
-  defaultMode: worktree
-  rememberLastChoice: false
+- id: dsh-task-worktree
+  config:
+    defaultMode: worktree
+    rememberLastChoice: false
 ```
 
 宿主没有设置服务时，插件继续用组合默认值（本地模式）工作，卡片不会出现。
@@ -125,7 +130,7 @@ npm pack --dry-run    # 发布前检查包内容
 ```
 
 三个测试：`test/smoke.mjs`（临时仓库上的 git 全生命周期）、
-`test/host.mjs`（在假 cordis 上下文里跑真实 `apply()`：设置命名空间、武装策略、注入）、
+`test/host.mjs`（在假 cordis 上下文里跑真实 `apply()`：设置配置与页面策略、武装策略、注入）、
 `test/prefs.mjs`（浏览器偏好 store；需 Node 22.6+，更低版本自动跳过）。
 
 ## License
