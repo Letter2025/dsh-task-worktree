@@ -78,7 +78,7 @@ default (Settings → Plugins → Task worktree), or pick "Worktree mode" yourse
 dsh plugin --profile web add dsh-task-worktree
 ```
 
-Requires: DeepSeek Harness `0.2.2-rc.1`+, Git 2.31+, Node 20+.
+Requires: DeepSeek Harness `0.2.2-rc.1`+ (verified against `0.2.2-rc.3`), Git 2.31+, Node 20+.
 
 ## Settings
 
