@@ -232,7 +232,7 @@ function WorktreePanel(props) {
 	};
 	(0, react.useLayoutEffect)(() => {
 		const root = rootRef.current;
-		const heroRow = root?.parentElement?.previousElementSibling;
+		const heroRow = root?.closest("[data-slot=\"conversation.input.dock\"]")?.previousElementSibling;
 		if (root === null || root === void 0 || !(heroRow instanceof HTMLElement) || root.closest("[data-phase=\"hero\"]") === null) {
 			root?.style.removeProperty("--worktree-hero-inset");
 			return;

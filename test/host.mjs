@@ -127,7 +127,7 @@ console.log('default worktree: first message of a blank conversation')
   emit(ctx, 'agent/inbox/inserted', { agent, message: { source: { kind: 'user' } } })
   check('exactly one instruction injected', agent.injected.length === 1, String(agent.injected.length))
   check('the instruction asks for worktree_create', textOf(agent.injected[0]).includes('worktree_create'))
-  check('it is a plugin-sourced instruction block', agent.injected[0]?.source?.plugin === 'dsh-task-worktree' && agent.injected[0]?.source?.form === 'instructions')
+  check('it is a plugin-sourced instruction block', agent.injected[0]?.source?.kind === 'plugin:dsh-task-worktree' && agent.injected[0]?.source?.form === 'instructions')
   emit(ctx, 'agent/inbox/inserted', { agent, message: { source: { kind: 'user' } } })
   check('the next message adds nothing', agent.injected.length === 1)
 }

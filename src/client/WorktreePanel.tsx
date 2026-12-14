@@ -119,7 +119,9 @@ export function WorktreePanel(props: WorktreePanelProps): ReactNode {
 
   useLayoutEffect(() => {
     const root = rootRef.current
-    const heroRow = root?.parentElement?.previousElementSibling
+    // List slots wrap every entry in a `[data-slot-item]` node, so the panel's
+    // direct parent is no longer the slot outlet; anchor on the outlet instead.
+    const heroRow = root?.closest('[data-slot="conversation.input.dock"]')?.previousElementSibling
     if (root === null || root === undefined || !(heroRow instanceof HTMLElement) || root.closest('[data-phase="hero"]') === null) {
       root?.style.removeProperty('--worktree-hero-inset')
       return
