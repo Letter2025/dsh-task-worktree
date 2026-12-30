@@ -57,7 +57,7 @@
 dsh plugin --profile web add dsh-task-worktree
 ```
 
-要求：DeepSeek Harness `0.2.2-rc.1`+（已在 `0.4.0-rc.1` 验证）、Git 2.31+、Node 20+。
+要求：DeepSeek Harness `0.2.2-rc.1`+（已在 `0.4.0-rc.2` 验证）、Git 2.31+、Node 20+。
 
 ## 设置
 
